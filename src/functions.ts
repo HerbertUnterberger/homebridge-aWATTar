@@ -54,7 +54,7 @@ export class Functions {
     // set default price level Negative
     if (this.service.currentlyNeg) {
       this.service.currentlyNeg.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
-        .updateValue(pricing.currently);    
+        .updateValue(pricing.currently);
     }
 
     // hourly ticker
