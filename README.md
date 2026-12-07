@@ -1,4 +1,4 @@
-# homebridge-aWATTar Austria #
+# homebridge-aWATTar #
 
 [![NPM Version](https://img.shields.io/npm/v/homebridge-awattar)](https://www.npmjs.com/package/homebridge-awattar/v/latest)
 [![NPM Downloads](https://img.shields.io/npm/dw/homebridge-awattar)](https://www.npmjs.com/package/homebridge-awattar?activeTab=versions)
@@ -15,7 +15,8 @@ If your electricity is billed based on hourly rates through a smart meter, this 
 
 Currently, this plugin supports the following aWATTar electricity market areas:
 
-- Austria
+- Austria (AT)
+- Germany (DE)
 
 ## How To Install ##
 
@@ -41,7 +42,7 @@ Plugin exposes the below described 'virtual' accessories:
     - OR current hour price exceeds configured 'Excessive Price Margin Above Median' value (default 200%);
     - AND all of above exceeds configured 'Minimum Price Threshold for Priciest Hour(s)' value (default 0).
 
-1. `currentHour` (optional on Plugin Config): Temperature sensor (possible values 0-23) denoting current hour of the day (24h format). Eliminates 'current hour' scripting needed on HomeKit rules.
+1. `currentHour` (optional on Plugin Config): Temperature sensor (possible values 0-23 (local market time)) denoting current hour of the day (24h format). Eliminates 'current hour' scripting needed on HomeKit rules.
 
 ## HomeKit Automation Examples ##
 
@@ -78,9 +79,11 @@ Configure your solar plant latitude ([locator here](https://www.latlong.net/)). 
 
 ## Important Remark About Timezones ##
 
-For accurate hour-to-price matching, it's important that the timezone of your homebridge system (the host) aligns with the timezone of the chosen aWATTar area. If there is a mismatch, the plugin will emit a warning in the log. (default: Vienna)
+The plugin selects the correct market timezone automatically: Europe/Vienna for Austria (AT) and Europe/Berlin for Germany (DE). The host system timezone does not need to match. The plugin uses UTC interval timestamps internally so 23-hour and 25-hour daylight-saving transition days are accepted.
 
-Additionally, please verify that your system's clock is regularly synchronized to ensure consistent and accurate hour-to-price ticking.
+The HomeKit `currentHour` sensor and cheapest/priciest-hour sensors expose local clock hours (0-23). When clocks go back in autumn, the repeated local hour has the same displayed hour value in HomeKit, although the current price is selected using its unique UTC interval timestamp.
+
+Please ensure that your system clock is regularly synchronized.
 
 ## If You need support with yourHomeKit Automation ##
 
