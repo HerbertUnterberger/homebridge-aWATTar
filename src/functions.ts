@@ -446,7 +446,9 @@ export class Functions {
     const currentIndex = pricing.today.findIndex(interval => interval.timestamp === currentInterval);
     const todayIndex = currentIndex >= 0
       ? currentIndex
-      : pricing.today.findIndex(interval => interval.hour === currentHour);
+      : (pricing.today.every(interval => interval.timestamp === undefined)
+        ? pricing.today.findIndex(interval => interval.hour === currentHour)
+        : -1);
     if (todayIndex < 0) {
       return;
     }
