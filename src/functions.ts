@@ -7,7 +7,7 @@ import { DateTime } from 'luxon';
 import * as asciichart from 'asciichart';
 
 import {
-  defaultAreaTimezone, PLATFORM_MANUFACTURER, PLATFORM_MODEL, PLATFORM_SERIAL_NUMBER,
+  getAreaTimezone, PLATFORM_MANUFACTURER, PLATFORM_MODEL, PLATFORM_SERIAL_NUMBER,
   pricing, NordpoolData, SensorType, defaultPricesCache, fnc_tomorrowKey, fnc_currentHour} from './settings';
 
 
@@ -132,20 +132,9 @@ export class Functions {
 
 
   async checkSystemTimezone() {
-    const systemTimezone = DateTime.local().toFormat('ZZ');
-    const preferredTimezone = DateTime.local().setZone(defaultAreaTimezone).toFormat('ZZ');
-
-    if (systemTimezone !== preferredTimezone) {
-      this.platform.log.warn(
-        `WARN: System timezone ${systemTimezone} DOES NOT match with ${this.platform.config.area} area timezone ${preferredTimezone}.`
-        + 'This may result in incorrect time-to-price coding. If possible, please update your system time setting to match timezone of '
-        + 'your specified area.',
-      );
-    } else {
-      this.platform.log.debug(
-        `OK: system timezone ${systemTimezone} match ${this.platform.config.area} area timezone ${preferredTimezone}`,
-      );
-    }
+    const area = this.platform.config.area ?? 'AT';
+    const timezone = getAreaTimezone(area);
+    this.platform.log.debug(`Using ${timezone} timezone for ${area} market area; host timezone is irrelevant.`);
   }
 
   applySolarOverride(config: PlatformConfig, force: boolean) {
@@ -153,13 +142,13 @@ export class Functions {
       return;
     }
 
-    const today = DateTime.local();
+    const today = DateTime.now().setZone(getAreaTimezone(config.area));
     if (today.month < 3 || today.month > 9) {
       this.platform.log.warn('Solar power plant override applies in March-September months only.');
       return;
     }
 
-    const todayKey = fnc_todayKey();
+    const todayKey = fnc_todayKey(config.area);
     if ( !force && this.pricesCache.getSync(`solarOverrideApplied_${todayKey}`) ) {
       return;
     }
@@ -193,8 +182,10 @@ export class Functions {
           'price values to 0 because of solar plant settings.',
       );
 
-      for (let i = solarOverrideJuneHourStartDecimal; i < solarOverrideJuneHourEndDecimal; i++) {
-        pricing.today[i].price = 0;
+      for (const interval of pricing.today) {
+        if (interval.hour >= solarOverrideJuneHourStartDecimal && interval.hour < solarOverrideJuneHourEndDecimal) {
+          interval.price = 0;
+        }
       }
     }
     this.pricesCache.set(todayKey, pricing.today);
@@ -212,11 +203,11 @@ export class Functions {
     }
 
     const sortedPrices = [...pricing.today].sort((a, b) => a.price - b.price);
-    pricing.median = parseFloat(
-      ((sortedPrices[Math.floor(sortedPrices.length / 2) - 1].price +
-          sortedPrices[Math.ceil(sortedPrices.length / 2)].price) / 2
-      ).toFixed(this.decimalPrecision),
-    );
+    const middle = Math.floor(sortedPrices.length / 2);
+    const median = sortedPrices.length % 2 === 0
+      ? (sortedPrices[middle - 1].price + sortedPrices[middle].price) / 2
+      : sortedPrices[middle].price;
+    pricing.median = parseFloat(median.toFixed(this.decimalPrecision));
 
     pricing.today
       .map((price) => ({ value: price.price, hour: price.hour }))
@@ -227,34 +218,34 @@ export class Functions {
         if (value <= sortedPrices[2].price) {
           pricing.cheapest2Hours.push(hour);
         }
-        if (value <= sortedPrices[2].price) {
+        if (value <= sortedPrices[Math.min(2, sortedPrices.length - 1)].price) {
           pricing.cheapest3Hours.push(hour);
         }
-        if (value <= sortedPrices[3].price) {
+        if (value <= sortedPrices[Math.min(3, sortedPrices.length - 1)].price) {
           pricing.cheapest4Hours.push(hour);
         }
-        if (value <= sortedPrices[4].price) {
+        if (value <= sortedPrices[Math.min(4, sortedPrices.length - 1)].price) {
           pricing.cheapest5Hours.push(hour);
         }
-        if (value <= sortedPrices[5].price) {
+        if (value <= sortedPrices[Math.min(5, sortedPrices.length - 1)].price) {
           pricing.cheapest6Hours.push(hour);
         }
-        if (value <= sortedPrices[6].price) {
+        if (value <= sortedPrices[Math.min(6, sortedPrices.length - 1)].price) {
           pricing.cheapest7Hours.push(hour);
         }
-        if (value <= sortedPrices[7].price) {
+        if (value <= sortedPrices[Math.min(7, sortedPrices.length - 1)].price) {
           pricing.cheapest8Hours.push(hour);
         }
-        if (value <= sortedPrices[8].price) {
+        if (value <= sortedPrices[Math.min(8, sortedPrices.length - 1)].price) {
           pricing.cheapest9Hours.push(hour);
         }
-        if (value <= sortedPrices[9].price) {
+        if (value <= sortedPrices[Math.min(9, sortedPrices.length - 1)].price) {
           pricing.cheapest10Hours.push(hour);
         }
-        if (value <= sortedPrices[10].price) {
+        if (value <= sortedPrices[Math.min(10, sortedPrices.length - 1)].price) {
           pricing.cheapest11Hours.push(hour);
         }
-        if (value <= sortedPrices[11].price) {
+        if (value <= sortedPrices[Math.min(11, sortedPrices.length - 1)].price) {
           pricing.cheapest12Hours.push(hour);
         }
         // last element
@@ -355,8 +346,12 @@ export class Functions {
 
   async analyze_and_setServices (currentHour: number) {
 
-    if (pricing.today.length === 24 || pricing.today.length === 23 ) {
-      pricing.currently = pricing.today[currentHour]['price'];
+    const timezone = getAreaTimezone(this.platform.config.area);
+    const currentInterval = DateTime.now().setZone(timezone).startOf('hour').toMillis();
+    const currentPrice = pricing.today.find(interval => interval.timestamp === currentInterval)
+      ?? pricing.today.find(interval => interval.hour === currentHour);
+    if (pricing.today.length >= 23 && pricing.today.length <= 25 && currentPrice) {
+      pricing.currently = currentPrice.price;
     } else {
       this.platform.log.warn('WARN: Unable to determine current hour price because data not available');
       return;
