@@ -3,11 +3,6 @@ import { API, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, 
 import { PLATFORM_NAME, PLUGIN_NAME, devices } from './settings';
 import { NordpoolPlatformAccessory } from './platformAccessory';
 
-//Timezone
-const AREA_TIMEZONES: Record<string, string> = {
-  AT: 'Europe/Vienna',
-  DE: 'Europe/Berlin',
-};
 /**
  * HomebridgePlatform
  * This class is the main constructor for your plugin, this is where you should

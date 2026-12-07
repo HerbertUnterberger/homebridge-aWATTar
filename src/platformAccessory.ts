@@ -39,9 +39,10 @@ export class NordpoolPlatformAccessory {
   }
 
   async getPrices() {
-    const todayKey = fnc_todayKey();
-    const tomorrowKey = fnc_tomorrowKey();
-    const currentHour = fnc_currentHour();
+    const area = this.platform.config.area ?? 'AT';
+    const todayKey = fnc_todayKey(area);
+    const tomorrowKey = fnc_tomorrowKey(area);
+    const currentHour = fnc_currentHour(area);
 
     // did precision config change?
     // if changed: clear cache and reload the data from Nordpool prices provider
@@ -87,7 +88,7 @@ export class NordpoolPlatformAccessory {
             const todayResults = results.filter(result => result.day === todayKey);
             const tomorrowResults = results.filter(result => result.day === tomorrowKey);
 
-            if (todayResults.length === 24 || todayResults.length === 23 ) {
+            if (todayResults.length >= 23 && todayResults.length <= 25 ) {
               this.pricesCache.set(todayKey, todayResults);
               pricing.today = todayResults;
               this.pricesCache.setSync(`solarOverrideApplied_${todayKey}`, false);
@@ -99,7 +100,7 @@ export class NordpoolPlatformAccessory {
               this.platform.log.warn(`Raw response: ${JSON.stringify(todayResults)}`);
             }
 
-            if ( tomorrowResults.length === 24 || tomorrowResults.length === 23) {
+            if ( tomorrowResults.length >= 23 && tomorrowResults.length <= 25) {
               this.pricesCache.set(tomorrowKey, tomorrowResults);
 
               // keep decimalPrecision and area cache fresh so it does not ttl/expire

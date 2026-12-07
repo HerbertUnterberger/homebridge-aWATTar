@@ -7,7 +7,7 @@ import { DateTime } from 'luxon';
 import * as asciichart from 'asciichart';
 
 import {
-  defaultAreaTimezone, PLATFORM_MANUFACTURER, PLATFORM_MODEL, PLATFORM_SERIAL_NUMBER,
+  getAreaTimezone, PLATFORM_MANUFACTURER, PLATFORM_MODEL, PLATFORM_SERIAL_NUMBER,
   pricing, NordpoolData, SensorType, defaultPricesCache, fnc_tomorrowKey, fnc_currentHour} from './settings';
 
 
@@ -54,7 +54,7 @@ export class Functions {
     // set default price level Negative
     if (this.service.currentlyNeg) {
       this.service.currentlyNeg.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
-        .updateValue(pricing.currently);    
+        .updateValue(pricing.currently);
     }
 
     // hourly ticker
@@ -68,7 +68,7 @@ export class Functions {
 
       if (this.service.currentHour) {
         this.service.currentHour.getCharacteristic(this.platform.Characteristic.CurrentTemperature)
-          .updateValue(fnc_currentHour());
+          .updateValue(fnc_currentHour(this.platform.config.area));
       }
     } else {
       const currentHourService = this.accessory.getService('currentHour');
@@ -132,20 +132,9 @@ export class Functions {
 
 
   async checkSystemTimezone() {
-    const systemTimezone = DateTime.local().toFormat('ZZ');
-    const preferredTimezone = DateTime.local().setZone(defaultAreaTimezone).toFormat('ZZ');
-
-    if (systemTimezone !== preferredTimezone) {
-      this.platform.log.warn(
-        `WARN: System timezone ${systemTimezone} DOES NOT match with ${this.platform.config.area} area timezone ${preferredTimezone}.`
-        + 'This may result in incorrect time-to-price coding. If possible, please update your system time setting to match timezone of '
-        + 'your specified area.',
-      );
-    } else {
-      this.platform.log.debug(
-        `OK: system timezone ${systemTimezone} match ${this.platform.config.area} area timezone ${preferredTimezone}`,
-      );
-    }
+    const area = this.platform.config.area ?? 'AT';
+    const timezone = getAreaTimezone(area);
+    this.platform.log.debug(`Using ${timezone} timezone for ${area} market area; host timezone is irrelevant.`);
   }
 
   applySolarOverride(config: PlatformConfig, force: boolean) {
@@ -153,13 +142,13 @@ export class Functions {
       return;
     }
 
-    const today = DateTime.local();
+    const today = DateTime.now().setZone(getAreaTimezone(config.area));
     if (today.month < 3 || today.month > 9) {
       this.platform.log.warn('Solar power plant override applies in March-September months only.');
       return;
     }
 
-    const todayKey = fnc_todayKey();
+    const todayKey = fnc_todayKey(config.area);
     if ( !force && this.pricesCache.getSync(`solarOverrideApplied_${todayKey}`) ) {
       return;
     }
@@ -167,18 +156,18 @@ export class Functions {
     const latitude = config.latitude || 55;
 
     const daysDifference = today.diff(
-      DateTime.fromObject({ year: today.year, month: 6, day: 24 }), 'days').days;
+      DateTime.fromObject({ year: today.year, month: 6, day: 24 }, { zone: today.zone }), 'days').days;
 
     const solarOffsetMinutes = Math.abs(daysDifference) * (1.6 + 0.04 * (latitude - 55));
 
-    const solarOverrideJuneHourStart = DateTime.fromObject({ hour: config.solarOverrideJuneHourStart })
+    const solarOverrideJuneHourStart = DateTime.fromObject({ hour: config.solarOverrideJuneHourStart }, { zone: today.zone })
       .plus({ minutes: solarOffsetMinutes });
     const solarOverrideJuneHourStartDecimal = Math.round(
       solarOverrideJuneHourStart.hour + solarOverrideJuneHourStart.minute / 60,
     );
 
     // one hour added, to make configured value 'inclusive'
-    const solarOverrideJuneHourEnd = DateTime.fromObject({ hour: config.solarOverrideJuneHourEnd+1 })
+    const solarOverrideJuneHourEnd = DateTime.fromObject({ hour: config.solarOverrideJuneHourEnd+1 }, { zone: today.zone })
       .minus({ minutes: solarOffsetMinutes });
     const solarOverrideJuneHourEndDecimal = Math.round(
       solarOverrideJuneHourEnd.hour + solarOverrideJuneHourEnd.minute / 60,
@@ -193,8 +182,10 @@ export class Functions {
           'price values to 0 because of solar plant settings.',
       );
 
-      for (let i = solarOverrideJuneHourStartDecimal; i < solarOverrideJuneHourEndDecimal; i++) {
-        pricing.today[i].price = 0;
+      for (const interval of pricing.today) {
+        if (interval.hour >= solarOverrideJuneHourStartDecimal && interval.hour < solarOverrideJuneHourEndDecimal) {
+          interval.price = 0;
+        }
       }
     }
     this.pricesCache.set(todayKey, pricing.today);
@@ -212,11 +203,11 @@ export class Functions {
     }
 
     const sortedPrices = [...pricing.today].sort((a, b) => a.price - b.price);
-    pricing.median = parseFloat(
-      ((sortedPrices[Math.floor(sortedPrices.length / 2) - 1].price +
-          sortedPrices[Math.ceil(sortedPrices.length / 2)].price) / 2
-      ).toFixed(this.decimalPrecision),
-    );
+    const middle = Math.floor(sortedPrices.length / 2);
+    const median = sortedPrices.length % 2 === 0
+      ? (sortedPrices[middle - 1].price + sortedPrices[middle].price) / 2
+      : sortedPrices[middle].price;
+    pricing.median = parseFloat(median.toFixed(this.decimalPrecision));
 
     pricing.today
       .map((price) => ({ value: price.price, hour: price.hour }))
@@ -224,37 +215,37 @@ export class Functions {
         if (value <= sortedPrices[0].price) {
           pricing.cheapestHour.push(hour);
         }
-        if (value <= sortedPrices[2].price) {
+        if (value <= sortedPrices[Math.min(1, sortedPrices.length - 1)].price) {
           pricing.cheapest2Hours.push(hour);
         }
-        if (value <= sortedPrices[2].price) {
+        if (value <= sortedPrices[Math.min(2, sortedPrices.length - 1)].price) {
           pricing.cheapest3Hours.push(hour);
         }
-        if (value <= sortedPrices[3].price) {
+        if (value <= sortedPrices[Math.min(3, sortedPrices.length - 1)].price) {
           pricing.cheapest4Hours.push(hour);
         }
-        if (value <= sortedPrices[4].price) {
+        if (value <= sortedPrices[Math.min(4, sortedPrices.length - 1)].price) {
           pricing.cheapest5Hours.push(hour);
         }
-        if (value <= sortedPrices[5].price) {
+        if (value <= sortedPrices[Math.min(5, sortedPrices.length - 1)].price) {
           pricing.cheapest6Hours.push(hour);
         }
-        if (value <= sortedPrices[6].price) {
+        if (value <= sortedPrices[Math.min(6, sortedPrices.length - 1)].price) {
           pricing.cheapest7Hours.push(hour);
         }
-        if (value <= sortedPrices[7].price) {
+        if (value <= sortedPrices[Math.min(7, sortedPrices.length - 1)].price) {
           pricing.cheapest8Hours.push(hour);
         }
-        if (value <= sortedPrices[8].price) {
+        if (value <= sortedPrices[Math.min(8, sortedPrices.length - 1)].price) {
           pricing.cheapest9Hours.push(hour);
         }
-        if (value <= sortedPrices[9].price) {
+        if (value <= sortedPrices[Math.min(9, sortedPrices.length - 1)].price) {
           pricing.cheapest10Hours.push(hour);
         }
-        if (value <= sortedPrices[10].price) {
+        if (value <= sortedPrices[Math.min(10, sortedPrices.length - 1)].price) {
           pricing.cheapest11Hours.push(hour);
         }
-        if (value <= sortedPrices[11].price) {
+        if (value <= sortedPrices[Math.min(11, sortedPrices.length - 1)].price) {
           pricing.cheapest12Hours.push(hour);
         }
         // last element
@@ -355,8 +346,14 @@ export class Functions {
 
   async analyze_and_setServices (currentHour: number) {
 
-    if (pricing.today.length === 24 || pricing.today.length === 23 ) {
-      pricing.currently = pricing.today[currentHour]['price'];
+    const timezone = getAreaTimezone(this.platform.config.area);
+    const currentInterval = DateTime.now().setZone(timezone).startOf('hour').toMillis();
+    const currentPrice = pricing.today.find(interval => interval.timestamp === currentInterval)
+      ?? (pricing.today.every(interval => interval.timestamp === undefined)
+        ? pricing.today.find(interval => interval.hour === currentHour)
+        : undefined);
+    if (pricing.today.length >= 23 && pricing.today.length <= 25 && currentPrice) {
+      pricing.currently = currentPrice.price;
     } else {
       this.platform.log.warn('WARN: Unable to determine current hour price because data not available');
       return;
@@ -395,8 +392,8 @@ export class Functions {
         .updateValue(pricing.currently >= 0.0001 ? pricing.currently : 0.0001);
     }
 
-     // set current price Negative level on light sensor
-     if (this.service.currentlyNeg) {
+    // set current price Negative level on light sensor
+    if (this.service.currentlyNeg) {
       const currentNeg = pricing.currently * -1;
       this.service.currentlyNeg.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
         .updateValue(currentNeg >= 0.0001 ? currentNeg : 0.0001);
@@ -432,23 +429,35 @@ export class Functions {
       return;
     }
 
-    const tomorrowKey = fnc_tomorrowKey();
-    const currentHour = fnc_currentHour();
+    const area = this.platform.config.area ?? 'AT';
+    const tomorrowKey = fnc_tomorrowKey(area);
+    const currentHour = fnc_currentHour(area);
 
     let tomorrow = [] as Array<NordpoolData>; tomorrow = this.pricesCache.getSync(tomorrowKey, []);
     let twoDaysPricing = [] as Array<NordpoolData>;
 
-    // stop function if not full data
-    if ( pricing.today.length !== 24 || tomorrow.length !== 24 ) {
+    // DST transition days can contain 23 or 25 hourly intervals.
+    if (pricing.today.length < 23 || pricing.today.length > 25 || tomorrow.length < 23 || tomorrow.length > 25) {
       return;
     }
 
-    const remainingHoursToday = Array.from({length: Math.min(24 - currentHour, 24)}, (_, i) => currentHour + i);
+    const timezone = getAreaTimezone(area);
+    const currentInterval = DateTime.now().setZone(timezone).startOf('hour').toMillis();
+    const currentIndex = pricing.today.findIndex(interval => interval.timestamp === currentInterval);
+    const todayIndex = currentIndex >= 0
+      ? currentIndex
+      : (pricing.today.every(interval => interval.timestamp === undefined)
+        ? pricing.today.findIndex(interval => interval.hour === currentHour)
+        : -1);
+    if (todayIndex < 0) {
+      return;
+    }
+    const remainingHoursToday = pricing.today.slice(todayIndex).map(interval => interval.hour);
 
-    // Check if any of the remaining hours are within the cheapest consecutive hours
-    if( pricing.cheapest5HoursConsec.some(hour => remainingHoursToday.includes(hour)) ) {
-      // from now till next day 6AM
-      twoDaysPricing = pricing.today.slice(currentHour, 24).concat(tomorrow.slice(0, 7));
+    // Check if any of the remaining local clock hours are within the cheapest consecutive hours
+    if (pricing.cheapest5HoursConsec.some(hour => remainingHoursToday.includes(hour))) {
+      // from the current interval till 6AM tomorrow
+      twoDaysPricing = pricing.today.slice(todayIndex).concat(tomorrow.slice(0, 7));
     } else {
       // do nothing, allow recalculate 0AM
       this.pricesCache.remove('5consecutiveUpdated');
@@ -459,15 +468,15 @@ export class Functions {
       pricing.cheapest5HoursConsec = retVal;
       this.setOccupancyByHour(currentHour, 'cheapest5HoursConsec');
       // ttl in seconds till next morning 7am
-      const ttl = this.ttlSecondsTill_7AM();
+      const ttl = this.ttlSecondsTill_7AM(area);
       this.pricesCache.set('5consecutiveUpdated', retVal, ttl);
     }).catch((error)=> {
       this.platform.log.error('An error occurred calculating cheapest 5 consecutive hours: ', error);
     });
   }
 
-  ttlSecondsTill_7AM() {
-    const now = DateTime.local();
+  ttlSecondsTill_7AM(area?: string) {
+    const now = DateTime.now().setZone(getAreaTimezone(area));
     let next7am = now.startOf('day').plus({ hours: 6, minutes: 59 });
 
     if(now >= next7am) {

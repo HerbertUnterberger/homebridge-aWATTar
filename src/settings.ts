@@ -26,10 +26,11 @@ export const devices = [
 export interface SensorType { [key: string]: Service | null }
 
 export interface NordpoolData {
-    day: string;
-    hour: number;
-    price: number;
-  }
+  day: string;
+  hour: number;
+  price: number;
+  timestamp?: number;
+}
 
 export interface Pricing {
     today: NordpoolData[];
@@ -107,14 +108,14 @@ export function defaultPricesCache(api: API) {
   const cacheDirectory = Path.join(storagePath, '.cache');
 
   // check if directory .cache exists
-  
+
   if (!fs.existsSync(cacheDirectory)) {
     fs.mkdirSync(cacheDirectory, { recursive: true });
     log('New Directory created successfully !!');
-   } else {
+  } else {
     log('Given Directory already exists !!');
-    }
-  
+  }
+
   // auto-cleanup of old cached files on init
   const files = fs.readdirSync(cacheDirectory);
   const now = Date.now();
@@ -137,15 +138,24 @@ export function defaultPricesCache(api: API) {
   return new Cache({ basePath: cacheDirectory, ns: ns, ttl: 172800 });
 }
 
-// same timezone applies to all Nordpool zones: LT, LV, EE, FI
-export const defaultAreaTimezone = 'Europe/Vienna';
+// aWATTar market areas and their IANA timezones.
+export const AREA_TIMEZONES: Record<string, string> = {
+  AT: 'Europe/Vienna',
+  DE: 'Europe/Berlin',
+};
 
-export function fnc_todayKey() {
-  return DateTime.local().setZone(defaultAreaTimezone).toFormat('yyyy-MM-dd');
+export function getAreaTimezone(area?: string): string {
+  return AREA_TIMEZONES[area ?? 'AT'] ?? AREA_TIMEZONES.AT;
 }
-export function fnc_tomorrowKey() {
-  return DateTime.local().plus({ day: 1 }).setZone(defaultAreaTimezone).toFormat('yyyy-MM-dd');
+
+export function fnc_todayKey(area?: string) {
+  return DateTime.now().setZone(getAreaTimezone(area)).toFormat('yyyy-MM-dd');
 }
-export function fnc_currentHour() {
-  return DateTime.local().setZone(defaultAreaTimezone).hour;
+
+export function fnc_tomorrowKey(area?: string) {
+  return DateTime.now().setZone(getAreaTimezone(area)).plus({ days: 1 }).toFormat('yyyy-MM-dd');
+}
+
+export function fnc_currentHour(area?: string) {
+  return DateTime.now().setZone(getAreaTimezone(area)).hour;
 }
