@@ -429,23 +429,33 @@ export class Functions {
       return;
     }
 
-    const tomorrowKey = fnc_tomorrowKey();
-    const currentHour = fnc_currentHour();
+    const area = this.platform.config.area ?? 'AT';
+    const tomorrowKey = fnc_tomorrowKey(area);
+    const currentHour = fnc_currentHour(area);
 
     let tomorrow = [] as Array<NordpoolData>; tomorrow = this.pricesCache.getSync(tomorrowKey, []);
     let twoDaysPricing = [] as Array<NordpoolData>;
 
-    // stop function if not full data
-    if ( pricing.today.length !== 24 || tomorrow.length !== 24 ) {
+    // DST transition days can contain 23 or 25 hourly intervals.
+    if (pricing.today.length < 23 || pricing.today.length > 25 || tomorrow.length < 23 || tomorrow.length > 25) {
       return;
     }
 
-    const remainingHoursToday = Array.from({length: Math.min(24 - currentHour, 24)}, (_, i) => currentHour + i);
+    const timezone = getAreaTimezone(area);
+    const currentInterval = DateTime.now().setZone(timezone).startOf('hour').toMillis();
+    const currentIndex = pricing.today.findIndex(interval => interval.timestamp === currentInterval);
+    const todayIndex = currentIndex >= 0
+      ? currentIndex
+      : pricing.today.findIndex(interval => interval.hour === currentHour);
+    if (todayIndex < 0) {
+      return;
+    }
+    const remainingHoursToday = pricing.today.slice(todayIndex).map(interval => interval.hour);
 
-    // Check if any of the remaining hours are within the cheapest consecutive hours
-    if( pricing.cheapest5HoursConsec.some(hour => remainingHoursToday.includes(hour)) ) {
-      // from now till next day 6AM
-      twoDaysPricing = pricing.today.slice(currentHour, 24).concat(tomorrow.slice(0, 7));
+    // Check if any of the remaining local clock hours are within the cheapest consecutive hours
+    if (pricing.cheapest5HoursConsec.some(hour => remainingHoursToday.includes(hour))) {
+      // from the current interval till 6AM tomorrow
+      twoDaysPricing = pricing.today.slice(todayIndex).concat(tomorrow.slice(0, 7));
     } else {
       // do nothing, allow recalculate 0AM
       this.pricesCache.remove('5consecutiveUpdated');
