@@ -392,8 +392,8 @@ export class Functions {
         .updateValue(pricing.currently >= 0.0001 ? pricing.currently : 0.0001);
     }
 
-     // set current price Negative level on light sensor
-     if (this.service.currentlyNeg) {
+    // set current price Negative level on light sensor
+    if (this.service.currentlyNeg) {
       const currentNeg = pricing.currently * -1;
       this.service.currentlyNeg.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
         .updateValue(currentNeg >= 0.0001 ? currentNeg : 0.0001);
