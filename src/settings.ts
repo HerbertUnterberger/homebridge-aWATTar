@@ -29,7 +29,7 @@ export interface NordpoolData {
     day: string;
     hour: number;
     price: number;
-    timestamp: number;
+    timestamp?: number;
   }
 
 export interface Pricing {
