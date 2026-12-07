@@ -68,7 +68,7 @@ export class Functions {
 
       if (this.service.currentHour) {
         this.service.currentHour.getCharacteristic(this.platform.Characteristic.CurrentTemperature)
-          .updateValue(fnc_currentHour());
+          .updateValue(fnc_currentHour(this.platform.config.area));
       }
     } else {
       const currentHourService = this.accessory.getService('currentHour');
@@ -156,18 +156,18 @@ export class Functions {
     const latitude = config.latitude || 55;
 
     const daysDifference = today.diff(
-      DateTime.fromObject({ year: today.year, month: 6, day: 24 }), 'days').days;
+      DateTime.fromObject({ year: today.year, month: 6, day: 24 }, { zone: today.zone }), 'days').days;
 
     const solarOffsetMinutes = Math.abs(daysDifference) * (1.6 + 0.04 * (latitude - 55));
 
-    const solarOverrideJuneHourStart = DateTime.fromObject({ hour: config.solarOverrideJuneHourStart })
+    const solarOverrideJuneHourStart = DateTime.fromObject({ hour: config.solarOverrideJuneHourStart }, { zone: today.zone })
       .plus({ minutes: solarOffsetMinutes });
     const solarOverrideJuneHourStartDecimal = Math.round(
       solarOverrideJuneHourStart.hour + solarOverrideJuneHourStart.minute / 60,
     );
 
     // one hour added, to make configured value 'inclusive'
-    const solarOverrideJuneHourEnd = DateTime.fromObject({ hour: config.solarOverrideJuneHourEnd+1 })
+    const solarOverrideJuneHourEnd = DateTime.fromObject({ hour: config.solarOverrideJuneHourEnd+1 }, { zone: today.zone })
       .minus({ minutes: solarOffsetMinutes });
     const solarOverrideJuneHourEndDecimal = Math.round(
       solarOverrideJuneHourEnd.hour + solarOverrideJuneHourEnd.minute / 60,
@@ -215,7 +215,7 @@ export class Functions {
         if (value <= sortedPrices[0].price) {
           pricing.cheapestHour.push(hour);
         }
-        if (value <= sortedPrices[2].price) {
+        if (value <= sortedPrices[Math.min(1, sortedPrices.length - 1)].price) {
           pricing.cheapest2Hours.push(hour);
         }
         if (value <= sortedPrices[Math.min(2, sortedPrices.length - 1)].price) {
@@ -468,15 +468,15 @@ export class Functions {
       pricing.cheapest5HoursConsec = retVal;
       this.setOccupancyByHour(currentHour, 'cheapest5HoursConsec');
       // ttl in seconds till next morning 7am
-      const ttl = this.ttlSecondsTill_7AM();
+      const ttl = this.ttlSecondsTill_7AM(area);
       this.pricesCache.set('5consecutiveUpdated', retVal, ttl);
     }).catch((error)=> {
       this.platform.log.error('An error occurred calculating cheapest 5 consecutive hours: ', error);
     });
   }
 
-  ttlSecondsTill_7AM() {
-    const now = DateTime.local();
+  ttlSecondsTill_7AM(area?: string) {
+    const now = DateTime.now().setZone(getAreaTimezone(area));
     let next7am = now.startOf('day').plus({ hours: 6, minutes: 59 });
 
     if(now >= next7am) {
