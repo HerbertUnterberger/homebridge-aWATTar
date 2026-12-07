@@ -22,6 +22,10 @@
                     {
                         "title": "Austria",
                         "enum": ["AT"]
+                    },
+                    {
+                        "title": "Germany",
+                        "enum": ["DE"]
                     }
                 ]
             },
