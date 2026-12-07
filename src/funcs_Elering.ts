@@ -1,84 +1,55 @@
 import { DateTime } from 'luxon';
-import { defaultAreaTimezone } from './settings';
+import { getAreaTimezone } from './settings';
 import axios from 'axios';
 import { Logger, PlatformConfig } from 'homebridge';
-// import { map } from 'ramda';
 
+interface AwattarMarketPrice {
+  start_timestamp: number;
+  marketprice: number;
+}
 
-export async function eleringEE_getNordpoolData(log:Logger, config:PlatformConfig) {
-  const start = DateTime.utc().startOf('day').minus({hours:2}).toISO();
-  const end = DateTime.utc().plus({days:1}).endOf('day').minus({hours:2}).toISO();
-
-  const encodedStart = encodeURIComponent(start);
-  const encodedEnd = encodeURIComponent(end);
+export async function eleringEE_getNordpoolData(log: Logger, config: PlatformConfig) {
+  const area = config.area === 'DE' ? 'DE' : 'AT';
+  const timezone = getAreaTimezone(area);
+  const start = DateTime.now().setZone(timezone).startOf('day').toUTC().toMillis();
+  // Request the complete current and following local day; end is exclusive.
+  const end = DateTime.now().setZone(timezone).startOf('day').plus({ days: 2 }).toUTC().toMillis();
+  const baseUrl = area === 'DE' ? 'https://api.awattar.de' : 'https://api.awattar.at';
+  const url = `${baseUrl}/v1/marketdata?start=${start}&end=${end}`;
 
   try {
-    const url = `https://api.awattar.at/v1/marketdata?start=${encodedStart}&end=${encodedEnd}`;
-
-    const response = await axios.get(url);
-
-    log.warn(`Werte ${JSON.stringify(response.data)}`);
-    //log.warn(`Werte ${JSON.stringify(response.data.data)}`);
-
-    log.info(response.data.data);
-    //log.info(response.data);
-    log.info(`${response.status}`);
-    log.info(response.statusText);
-    log.info(`${response.headers}`);
-    log.info(`Config:${response.config}`);
-
-
-    //log.info(`ConvertedData:, ${Array.of.json(eleringEE_convertDataStructure(response.data.data, config)))}`);
-
-    if (response.status !== 200 ) {
-      log.warn(`WARN: Nordpool API provider Elering returned unusual response status ${response.status}`);
-      log.warn(`Werte ${JSON.stringify(response.data)}`);
+    const response = await axios.get(url, { timeout: 15000 });
+    if (response.status !== 200 || !Array.isArray(response.data?.data)) {
+      log.warn(`aWATTar ${area} API returned an unexpected response (HTTP ${response.status}).`);
+      return null;
     }
 
-    if (response.data.data) {
-      const convertedData = eleringEE_convertDataStructure(response.data.data, config);
-      log.info(`convertedData: ${convertedData}`);
-      return convertedData;
-
-    } else {
-      log.error(`ERR: Nordpool API provider Elering returned unusual data ${JSON.stringify(response.data)}`);
-    }
+    const convertedData = eleringEE_convertDataStructure(response.data.data, config);
+    log.info(`Received ${convertedData.length} hourly market prices from aWATTar ${area}.`);
+    return convertedData;
   } catch (error) {
-    log.error(`ERR: General Nordpool API provider Elering error: ${error}`);
+    log.error(`aWATTar ${area} API request failed: ${error}`);
+    return null;
   }
-  return null;
-
 }
-
-
 
 export function eleringEE_convertDataStructure(
-  data: { start_timestamp: number; marketprice: number }[],
+  data: AwattarMarketPrice[],
   config: PlatformConfig,
 ) {
-  //const area = config.area.toLowerCase();
   const decimalPrecision = config.decimalPrecision ?? 1;
-  [];
+  const timezone = getAreaTimezone(config.area);
 
-  return data.map ((item: { start_timestamp: number; marketprice: number }) => {
-    // convert the timestamp to ISO string, add the '+01:00' timezone offset
-    const date = DateTime.fromISO(new Date(item.start_timestamp).toISOString()).setZone(defaultAreaTimezone);
-    //const data = useState([]);
-    // divide by 10 to convert price to cents per kWh
-    item.marketprice = parseFloat((item.marketprice / 10).toFixed(decimalPrecision));
-
-
-
-    return {
-      day: date.toFormat('yyyy-MM-dd'),
-      hour: parseInt(date.toFormat('HH')),
-      price: item.marketprice,
-    };
-
-
-
-  });
-
+  return data
+    .map(item => {
+      const date = DateTime.fromMillis(item.start_timestamp, { zone: timezone });
+      return {
+        day: date.toFormat('yyyy-MM-dd'),
+        hour: date.hour,
+        price: parseFloat((item.marketprice / 10).toFixed(decimalPrecision)),
+        // Keep the UTC interval identity: local clock hours repeat when DST ends.
+        timestamp: item.start_timestamp,
+      };
+    })
+    .sort((a, b) => a.timestamp - b.timestamp);
 }
-
-
