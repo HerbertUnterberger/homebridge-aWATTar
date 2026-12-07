@@ -349,7 +349,9 @@ export class Functions {
     const timezone = getAreaTimezone(this.platform.config.area);
     const currentInterval = DateTime.now().setZone(timezone).startOf('hour').toMillis();
     const currentPrice = pricing.today.find(interval => interval.timestamp === currentInterval)
-      ?? pricing.today.find(interval => interval.hour === currentHour);
+      ?? (pricing.today.every(interval => interval.timestamp === undefined)
+        ? pricing.today.find(interval => interval.hour === currentHour)
+        : undefined);
     if (pricing.today.length >= 23 && pricing.today.length <= 25 && currentPrice) {
       pricing.currently = currentPrice.price;
     } else {
