@@ -112,9 +112,9 @@ export function defaultPricesCache(api: API) {
   if (!fs.existsSync(cacheDirectory)) {
     fs.mkdirSync(cacheDirectory, { recursive: true });
     log('New Directory created successfully !!');
-   } else {
+  } else {
     log('Given Directory already exists !!');
-    }
+  }
 
   // auto-cleanup of old cached files on init
   const files = fs.readdirSync(cacheDirectory);
