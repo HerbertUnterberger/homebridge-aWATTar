@@ -78,29 +78,32 @@ export class NordpoolPlatformAccessory {
       }
     }
 
-    pricing.today = this.pricesCache.getSync(todayKey, []);
-    if (pricing.today.length === 0
+        pricing.today = this.pricesCache.getSync(todayKey, []);
+        if (pricing.today.length === 0
         || (currentHour >= 18 && !this.pricesCache.getSync(tomorrowKey))
-    ) {
-      this.fnc.pullNordpoolData()
+        ) {
+        this.fnc.pullNordpoolData()
         .then((results) => {
+          let analyzed = false;
+
           if (results) {
             const todayResults = results.filter(result => result.day === todayKey);
             const tomorrowResults = results.filter(result => result.day === tomorrowKey);
 
-            if (todayResults.length >= 23 && todayResults.length <= 25 ) {
+            if (todayResults.length >= 23 && todayResults.length <= 25) {
               this.pricesCache.set(todayKey, todayResults);
               pricing.today = todayResults;
               this.pricesCache.setSync(`solarOverrideApplied_${todayKey}`, false);
               this.platform.log.debug(`OK: pulled Nordpool prices in ${this.platform.config.area} area for TODAY (${todayKey})`);
               this.platform.log.debug(JSON.stringify(todayResults.map(({ hour, price }) => ({ hour, price }))));
               this.fnc.analyze_and_setServices(currentHour);
+              analyzed = true;
             } else {
               this.platform.log.warn('WARN: Something is incorrect with API response. Unable to determine today\'s Nordpool prices.');
               this.platform.log.warn(`Raw response: ${JSON.stringify(todayResults)}`);
             }
 
-            if ( tomorrowResults.length >= 23 && tomorrowResults.length <= 25) {
+            if (tomorrowResults.length >= 23 && tomorrowResults.length <= 25) {
               this.pricesCache.set(tomorrowKey, tomorrowResults);
 
               // keep decimalPrecision and area cache fresh so it does not ttl/expire
@@ -115,15 +118,22 @@ export class NordpoolPlatformAccessory {
                   this.fnc.getCheapestHoursIn2days();
                 }, 2000);
               }
-
             }
           } else {
             this.platform.log.warn('WARN: API returned no or abnormal results for todays\'s Nordpool prices data. Will retry in 1 hour');
-            //this.platform.log.info('Raw response:', results);
+          }
+
+          if (!analyzed && pricing.today.length >= 23 && pricing.today.length <= 25) {
+            this.platform.log.debug(`Using cached prices for TODAY (${todayKey}) to update services.`);
+            this.fnc.analyze_and_setServices(currentHour);
           }
         })
         .catch((error) => {
           this.platform.log.error(`ERR: Failed to get todays's prices, will retry in 1 hour. ${error}`);
+          if (pricing.today.length >= 23 && pricing.today.length <= 25) {
+            this.platform.log.debug(`Using cached prices for TODAY (${todayKey}) after request failure.`);
+            this.fnc.analyze_and_setServices(currentHour);
+          }
         });
     } else {
       pricing.today = this.pricesCache.getSync(todayKey, []);
@@ -131,3 +141,5 @@ export class NordpoolPlatformAccessory {
     }
   }
 }
+
+  
