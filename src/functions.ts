@@ -22,6 +22,7 @@ export class Functions {
   private plotTheChart:boolean = this.platform.config.plotTheChart ?? false;
   private dynamicCheapestConsecutiveHours:boolean = this.platform.config.dynamicCheapestConsecutiveHours ?? false;
   private pricesCache = defaultPricesCache(this.api);
+  private lastCalculatedDayKey = '';
 
   constructor(
     private readonly platform: NordpoolPlatform,
@@ -137,10 +138,11 @@ export class Functions {
     this.platform.log.debug(`Using ${timezone} timezone for ${area} market area; host timezone is irrelevant.`);
   }
 
-  applySolarOverride(config: PlatformConfig, force: boolean) {
-    if (config.solarOverride === null || config.solarOverride === false) {
-      return;
+    applySolarOverride(config: PlatformConfig, force: boolean) {
+    if (!config.solarOverride || typeof config.solarOverrideJuneHourStart !== 'number' || typeof config.solarOverrideJuneHourEnd !== 'number') {
+    return;
     }
+
 
     const today = DateTime.now().setZone(getAreaTimezone(config.area));
     if (today.month < 3 || today.month > 9) {
@@ -344,83 +346,92 @@ export class Functions {
     }
   }
 
-  async analyze_and_setServices (currentHour: number) {
-
-    const timezone = getAreaTimezone(this.platform.config.area);
-    const currentInterval = DateTime.now().setZone(timezone).startOf('hour').toMillis();
-    const currentPrice = pricing.today.find(interval => interval.timestamp === currentInterval)
-      ?? (pricing.today.every(interval => interval.timestamp === undefined)
-        ? pricing.today.find(interval => interval.hour === currentHour)
-        : undefined);
-    if (pricing.today.length >= 23 && pricing.today.length <= 25 && currentPrice) {
-      pricing.currently = currentPrice.price;
-    } else {
-      this.platform.log.warn('WARN: Unable to determine current hour price because data not available');
-      return;
-    }
-
-    pricing.currentHour = currentHour;
-    if (this.service.currentHour) {
-      this.service.currentHour.getCharacteristic(this.platform.Characteristic.CurrentTemperature)
-        .updateValue(currentHour);
-    }
-
-    this.applySolarOverride(this.platform.config, false);
-
-    // if new day or cheapest hours not calculated yet
-    if (currentHour === 0 || pricing.cheapest4Hours.length === 0) {
-      this.getCheapestHoursToday();
-    }
-
-    if (
-      pricing.cheapest5HoursConsec.length === 0
-        || currentHour === 0
-        || (currentHour === 7 && this.dynamicCheapestConsecutiveHours)
-    ) {
-      this.getCheapestConsecutiveHours(5, pricing.today).then((retVal) => {
-        pricing.cheapest5HoursConsec = retVal;
-        this.setOccupancyByHour(currentHour, 'cheapest5HoursConsec');
-      }).catch((error)=> {
-        pricing.cheapest5HoursConsec = []; // make sure its empty in case of error
-        this.platform.log.error('An error occurred calculating cheapest 5 consecutive hours: ', error);
-      });
-    }
-
-    // set current price level on light sensor
-    if (this.service.currently) {
-      this.service.currently.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
-        .updateValue(pricing.currently >= 0.0001 ? pricing.currently : 0.0001);
-    }
-
-    // set current price Negative level on light sensor
-    if (this.service.currentlyNeg) {
-      const currentNeg = pricing.currently * -1;
-      this.service.currentlyNeg.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
-        .updateValue(currentNeg >= 0.0001 ? currentNeg : 0.0001);
-    }
-
-    // set price levels on relevant occupancy sensors
-    for (const key of Object.keys(pricing)) {
-      if (!/^(cheapest|priciest)/.test(key)) {
-        continue;
+    async analyze_and_setServices(currentHour: number) {
+    try {
+      const timezone = getAreaTimezone(this.platform.config.area);
+      const currentInterval = DateTime.now().setZone(timezone).startOf('hour').toMillis();
+      const currentPrice = pricing.today.find(interval => interval.timestamp === currentInterval)
+        ?? (pricing.today.every(interval => interval.timestamp === undefined)
+          ? pricing.today.find(interval => interval.hour === currentHour)
+          : undefined);
+      if (pricing.today.length >= 23 && pricing.today.length <= 25 && currentPrice) {
+        pricing.currently = currentPrice.price;
+      } else {
+        this.platform.log.warn('WARN: Unable to determine current hour price because data not available');
+        return;
       }
 
-      if (!this.service[key] || !Array.isArray(pricing[key])) {
-        continue;
+      pricing.currentHour = currentHour;
+      if (this.service.currentHour) {
+        this.service.currentHour.getCharacteristic(this.platform.Characteristic.CurrentTemperature)
+          .updateValue(currentHour);
       }
 
-      this.setOccupancyByHour(currentHour, key);
-    }
+      this.applySolarOverride(this.platform.config, false);
 
-    this.platform.log.info(`Hour: ${currentHour}; Price: ${pricing.currently} cents`);
+      const todayKey = fnc_todayKey(this.platform.config.area);
+      const isNewDay = this.lastCalculatedDayKey !== todayKey;
 
-    // toggle hourly ticker in 1s ON
-    if (this.service.hourlyTickerSwitch) {
-      setTimeout(() => {
-      this.service.hourlyTickerSwitch!.setCharacteristic(this.platform.Characteristic.On, true);
-      }, 1000);
+      // if new day or cheapest hours not calculated yet
+      if (currentHour === 0 || isNewDay || pricing.cheapest4Hours.length === 0) {
+        this.getCheapestHoursToday();
+        this.lastCalculatedDayKey = todayKey;
+      }
+
+      if (
+        pricing.cheapest5HoursConsec.length === 0
+          || currentHour === 0
+          || isNewDay
+          || (currentHour === 7 && this.dynamicCheapestConsecutiveHours)
+      ) {
+        this.getCheapestConsecutiveHours(5, pricing.today).then((retVal) => {
+          pricing.cheapest5HoursConsec = retVal;
+          this.setOccupancyByHour(currentHour, 'cheapest5HoursConsec');
+        }).catch((error) => {
+          pricing.cheapest5HoursConsec = []; // make sure its empty in case of error
+          this.platform.log.error('An error occurred calculating cheapest 5 consecutive hours: ', error);
+        });
+      }
+
+      // set current price level on light sensor
+      if (this.service.currently) {
+        this.service.currently.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
+          .updateValue(pricing.currently >= 0.0001 ? pricing.currently : 0.0001);
+      }
+
+      // set current price Negative level on light sensor
+      if (this.service.currentlyNeg) {
+        const currentNeg = pricing.currently * -1;
+        this.service.currentlyNeg.getCharacteristic(this.platform.Characteristic.CurrentAmbientLightLevel)
+          .updateValue(currentNeg >= 0.0001 ? currentNeg : 0.0001);
+      }
+
+      // set price levels on relevant occupancy sensors
+      for (const key of Object.keys(pricing)) {
+        if (!/^(cheapest|priciest)/.test(key)) {
+          continue;
+        }
+
+        if (!this.service[key] || !Array.isArray(pricing[key])) {
+          continue;
+        }
+
+        this.setOccupancyByHour(currentHour, key);
+      }
+
+      this.platform.log.info(`Hour: ${currentHour}; Price: ${pricing.currently} cents`);
+
+      // toggle hourly ticker in 1s ON
+      if (this.service.hourlyTickerSwitch) {
+        setTimeout(() => {
+          this.service.hourlyTickerSwitch!.setCharacteristic(this.platform.Characteristic.On, true);
+        }, 1000);
+      }
+    } catch (error) {
+      this.platform.log.error('An error occurred in analyze_and_setServices: ', error);
     }
   }
+
 
   async getCheapestHoursIn2days() {
 
